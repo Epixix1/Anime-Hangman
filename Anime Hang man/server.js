@@ -1,6 +1,7 @@
 const http=require('http'),fs=require('fs'),path=require('path');
 const {WebSocketServer}=require('ws');
 const srv=http.createServer((q,r)=>{
+  if(q.url==='/titles'){r.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});return r.end(JSON.stringify(titles()))}
   const f=[path.join(__dirname,'index.html'),path.join(__dirname,'public','index.html')].find(fs.existsSync);
   if(!f){console.error('index.html not found in',__dirname,fs.readdirSync(__dirname));r.writeHead(500);return r.end('index.html not found')}
   r.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});fs.createReadStream(f).pipe(r);
@@ -42,6 +43,8 @@ function toAnime(a){
   return {title,names,img,steps};
 }
 
+function titles(){const o=[];for(let p=1;p<=20;p++)for(const a of cache.get(p)||[]){const t=a.title||{},d=t.english||t.romaji;if(d)o.push(t.english&&t.romaji&&t.english!==t.romaji?[d,t.romaji]:[d])}return o}
+async function warm(){for(let p=1;p<=20;p++){try{await page(p)}catch(e){console.error('warm failed page',p)}}}
 function send(r){
   const c=r.cur,show=r.phase==='reveal';
   const m=JSON.stringify({t:'state',code:r.code,hostId:r.hostId,s:r.s,phase:r.phase,round:r.round,total:r.list.length,
@@ -125,3 +128,4 @@ wss.on('connection',ws=>{
   });
 });
 srv.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
+warm();setInterval(warm,120000);

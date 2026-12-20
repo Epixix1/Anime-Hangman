@@ -32,6 +32,11 @@ label{font-size:.85rem;color:var(--mut)}
 ul,ol{margin:0;padding-left:1.2em}ul{list-style:none;padding:0;max-height:200px;overflow:auto;font-size:.9rem}
 li.ok{color:var(--ok);font-weight:700}li span{color:var(--mut)}
 .me{color:var(--ac)}.pt{float:right;font-weight:700}
+#gf{position:relative}
+#sg{position:absolute;left:0;right:0;bottom:100%;margin-bottom:4px;background:var(--card);border:1px solid var(--ln);border-radius:8px;max-height:264px;overflow:auto;z-index:5;box-shadow:0 6px 20px #0008}
+#sg button{display:block;width:100%;text-align:left;background:transparent;color:var(--fg);font-weight:400;padding:10px 12px;border-radius:0;border:0;border-bottom:1px solid var(--ln)}
+#sg button:last-child{border-bottom:0}#sg button.on,#sg button:hover{background:var(--bg)}
+#sg small{display:block;color:var(--mut);font-size:.8rem}
 </style></head><body><main>
 
 <section id="home">
@@ -64,7 +69,7 @@ li.ok{color:var(--ok);font-weight:700}li span{color:var(--mut)}
   <div class="chips" id="clues"></div>
   <div class="pic"><img id="img" alt="" hidden></div>
   <div id="res"></div>
-  <form id="gf" class="row"><input id="gi" autocomplete="off" placeholder="พิมพ์ชื่ออนิเมะแล้วกด Enter"><button style="width:90px">ทาย</button></form>
+  <form id="gf" class="row"><div id="sg" hidden></div><input id="gi" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="พิมพ์ชื่ออนิเมะ แล้วเลือกจากรายการหรือกด Enter"><button style="width:90px">ทาย</button></form>
   <div class="two"><div><h2>การทาย</h2><ul id="feed"></ul></div><div><h2>คะแนน</h2><ol id="sb"></ol></div></div>
 </section>
 
@@ -98,11 +103,38 @@ $('again').onclick=()=>tx({t:'again'});
 $('copy').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(location.origin+'/?room='+S.code);$('copy').textContent='คัดลอกแล้ว'};
 ['s_time','s_every','s_rounds','s_top'].forEach(id=>$(id).onchange=()=>
   tx({t:'settings',s:{time:$('s_time').value,every:$('s_every').value,rounds:$('s_rounds').value,top:$('s_top').value}}));
-$('gf').onsubmit=e=>{e.preventDefault();const v=$('gi').value.trim();if(v)tx({t:'guess',text:v});$('gi').value='';$('gi').focus()};
+$('gf').onsubmit=e=>{e.preventDefault();const v=$('gi').value.trim();if(v)tx({t:'guess',text:v});$('gi').value='';hide();$('gi').focus()};
+// ---- ระบบแนะนำชื่อ ----
+let TL=[],cur=[],act=-1,tlAt=0;
+const nz=s=>s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu,'');
+function loadTitles(){tlAt=Date.now();fetch('/titles').then(r=>r.json()).then(d=>{TL=d.map(x=>({t:x[0],r:x[1]||'',a:nz(x[0]),b:nz(x[1]||'')}))}).catch(()=>{})}
+function hide(){cur=[];act=-1;$('sg').hidden=true}
+function showSg(){
+  $('sg').innerHTML=cur.map((x,i)=>`<button type="button" data-i="${i}" class="${i===act?'on':''}">${esc(x.t)}${x.r?`<small>${esc(x.r)}</small>`:''}</button>`).join('');
+  $('sg').hidden=!cur.length;
+}
+function pick(i){const x=cur[i];if(!x)return;tx({t:'guess',text:x.t});$('gi').value='';hide();$('gi').focus()}
+$('gi').oninput=()=>{
+  const q=nz($('gi').value);act=-1;
+  if(!q){hide();return}
+  const m=TL.filter(x=>x.a.includes(q)||x.b.includes(q));
+  cur=[...m.filter(x=>x.a.startsWith(q)||x.b.startsWith(q)),...m.filter(x=>!(x.a.startsWith(q)||x.b.startsWith(q)))].slice(0,6);
+  showSg();
+};
+$('gi').onkeydown=e=>{
+  if(!cur.length)return;
+  if(e.key==='ArrowDown'){e.preventDefault();act=Math.min(cur.length-1,act+1);showSg()}
+  else if(e.key==='ArrowUp'){e.preventDefault();act=Math.max(-1,act-1);showSg()}
+  else if(e.key==='Enter'&&act>=0){e.preventDefault();pick(act)}
+  else if(e.key==='Escape')hide();
+};
+$('sg').onclick=e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i)};
+document.addEventListener('click',e=>{if(!e.target.closest('#gf'))hide()});
 
 function plist(){return S.players.map(p=>`<li class="${p.id===me?'me':''}">${esc(p.name)}${p.id===S.hostId?' (host)':''}<b class="pt">${p.score}</b></li>`).join('')}
 function render(){
   const host=S.hostId===me,ph=S.phase,inG=ph==='play'||ph==='reveal';
+  if(!TL.length&&Date.now()-tlAt>5000)loadTitles();
   $('home').hidden=true;
   $('lobby').hidden=!(ph==='lobby'||ph==='loading');$('game').hidden=!inG;$('over').hidden=ph!=='over';
   if(!$('lobby').hidden){
@@ -125,7 +157,7 @@ function render(){
     img.hidden=!url;
     if(url){if(img.src!==url)img.src=url;img.style.filter=rv||!im.b?'none':`blur(${im.b}px)`}
     $('res').textContent=rv?(S.winner?`🎉 ${S.winner} ตอบถูก +${S.gain}`:'หมดเวลา ไม่มีใครตอบถูก'):'';
-    $('gi').disabled=rv;
+    $('gi').disabled=rv;if(rv)hide();
     $('feed').innerHTML=S.feed.slice().reverse().map(f=>f.ok?`<li class="ok">${esc(f.n)} ตอบถูก!</li>`:`<li><span>${esc(f.n)}:</span> ${esc(f.x)}</li>`).join('');
     $('sb').innerHTML=plist();
   }
