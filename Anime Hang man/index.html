@@ -38,6 +38,7 @@ li.ok{color:var(--ok);font-weight:700}li span{color:var(--mut)}
 #sg button:last-child{border-bottom:0}#sg button.on,#sg button:hover{background:var(--bg)}
 #sg small{display:block;color:var(--mut);font-size:.8rem}
 </style></head><body><main>
+<p id="net" hidden style="background:#5a2a2a;padding:8px 12px;border-radius:8px;text-align:center">หลุดการเชื่อมต่อ กำลังต่อใหม่...</p>
 
 <section id="home">
   <h1>Anime Hangman</h1><p>ทายชื่ออนิเมะจาก clue ที่ค่อยๆ เปิดเผย เล่นกับเพื่อนได้ทั้งบนคอมและมือถือ</p>
@@ -70,13 +71,15 @@ li.ok{color:var(--ok);font-weight:700}li span{color:var(--mut)}
   <div class="pic"><img id="img" alt="" hidden></div>
   <div id="res"></div>
   <form id="gf" class="row"><div id="sg" hidden></div><input id="gi" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="พิมพ์ชื่ออนิเมะ แล้วเลือกจากรายการหรือกด Enter"><button style="width:90px">ทาย</button></form>
+  <div class="row"><button class="alt" id="abort" hidden>หยุดเกมนี้และพาทุกคนกลับห้อง (Host)</button></div>
   <div class="two"><div><h2>การทาย</h2><ul id="feed"></ul></div><div><h2>คะแนน</h2><ol id="sb"></ol></div></div>
 </section>
 
 <section id="over" hidden>
   <h1>จบเกม</h1><ol id="rank"></ol>
-  <div class="row"><button id="again">เล่นอีกครั้งในห้องนี้</button></div><p id="onote"></p>
+  <div class="row"><button id="again">กลับห้องทันที</button></div><p id="onote"></p>
 </section>
+<p id="lv" hidden style="text-align:center"><a href="#" id="leave" style="color:var(--mut)">ออกจากห้อง</a></p>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -85,21 +88,26 @@ const LB={year:'ปีที่ฉาย',genre:'แนว',source:'ต้นเ
 let ws,S,me,off=0;
 $('name').value=localStorage.getItem('ah_name')||'';
 $('code').value=new URLSearchParams(location.search).get('room')||'';
+const sess=()=>{try{return JSON.parse(localStorage.getItem('ah_sess'))}catch{return null}};
 function conn(first){
   localStorage.setItem('ah_name',$('name').value);
+  if(ws){ws.onclose=null;ws.close()}
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
   ws.onopen=()=>tx(first);
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.t==='you')me=m.id;
-    else if(m.t==='error')$('err').textContent=m.msg;
-    else{S=m;off=S.now-Date.now();render()}};
-  ws.onclose=()=>{if(S){alert('การเชื่อมต่อหลุด กรุณาเข้าห้องใหม่');location.reload()}};
+    if(m.t==='you'){me=m.id;localStorage.setItem('ah_sess',JSON.stringify({code:m.code,id:m.id,tok:m.tok}))}
+    else if(m.t==='error'){$('err').textContent=m.msg;
+      if(m.gone){localStorage.removeItem('ah_sess');S=null;$('net').hidden=true;['lobby','game','over'].forEach(i=>$(i).hidden=true);$('home').hidden=false}}
+    else{$('net').hidden=true;S=m;off=S.now-Date.now();render()}};
+  ws.onclose=()=>{const s=sess();if(s){$('net').hidden=false;setTimeout(()=>conn({t:'resume',...s}),2000)}};
 }
 const tx=o=>ws.readyState===1&&ws.send(JSON.stringify(o));
 $('create').onclick=()=>conn({t:'create',name:$('name').value});
 $('join').onclick=()=>conn({t:'join',name:$('name').value,code:$('code').value});
 $('start').onclick=()=>tx({t:'start'});
 $('again').onclick=()=>tx({t:'again'});
+$('abort').onclick=()=>{if(confirm('หยุดเกมนี้แล้วพาทุกคนกลับห้อง?'))tx({t:'abort'})};
+$('leave').onclick=e=>{e.preventDefault();if(!confirm('ออกจากห้องนี้?'))return;tx({t:'leave'});localStorage.removeItem('ah_sess');setTimeout(()=>location.reload(),150)};
 $('copy').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(location.origin+'/?room='+S.code);$('copy').textContent='คัดลอกแล้ว'};
 ['s_time','s_every','s_rounds','s_top'].forEach(id=>$(id).onchange=()=>
   tx({t:'settings',s:{time:$('s_time').value,every:$('s_every').value,rounds:$('s_rounds').value,top:$('s_top').value}}));
@@ -131,10 +139,11 @@ $('gi').onkeydown=e=>{
 $('sg').onclick=e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i)};
 document.addEventListener('click',e=>{if(!e.target.closest('#gf'))hide()});
 
-function plist(){return S.players.map(p=>`<li class="${p.id===me?'me':''}">${esc(p.name)}${p.id===S.hostId?' (host)':''}<b class="pt">${p.score}</b></li>`).join('')}
+function plist(){return S.players.map(p=>`<li class="${p.id===me?'me':''}">${esc(p.name)}${p.id===S.hostId?' (host)':''}${p.off?' <small>(ออฟไลน์)</small>':''}<b class="pt">${p.score}</b></li>`).join('')}
 function render(){
   const host=S.hostId===me,ph=S.phase,inG=ph==='play'||ph==='reveal';
   if(!TL.length&&Date.now()-tlAt>5000)loadTitles();
+  $('lv').hidden=false;
   $('home').hidden=true;
   $('lobby').hidden=!(ph==='lobby'||ph==='loading');$('game').hidden=!inG;$('over').hidden=ph!=='over';
   if(!$('lobby').hidden){
@@ -157,19 +166,23 @@ function render(){
     img.hidden=!url;
     if(url){if(img.src!==url)img.src=url;img.style.filter=rv||!im.b?'none':`blur(${im.b}px)`}
     $('res').textContent=rv?(S.winner?`🎉 ${S.winner} ตอบถูก +${S.gain}`:'หมดเวลา ไม่มีใครตอบถูก'):'';
-    $('gi').disabled=rv;if(rv)hide();
+    $('gi').disabled=rv;if(rv)hide();$('abort').hidden=!host;
     $('feed').innerHTML=S.feed.slice().reverse().map(f=>f.ok?`<li class="ok">${esc(f.n)} ตอบถูก!</li>`:`<li><span>${esc(f.n)}:</span> ${esc(f.x)}</li>`).join('');
     $('sb').innerHTML=plist();
   }
   if(ph==='over'){
     $('rank').innerHTML=plist();
-    $('again').hidden=!host;$('onote').textContent=host?'':'รอ host เริ่มเกมใหม่';
+    $('again').hidden=!host;
   }
 }
 setInterval(()=>{
-  if(!S||S.phase!=='play')return;
-  const left=Math.max(0,S.endsAt-(Date.now()+off));
-  $('tm').textContent=Math.ceil(left/1000)+' วินาที';
-  $('pbar').style.width=(left/(S.s.time*10))+'%';
+  if(!S)return;const n=Date.now()+off;
+  if(S.phase==='play'){
+    const l=Math.max(0,S.dl-n);
+    $('tm').textContent=l>0?Math.ceil(l/1000)+' วินาที':'หมดเวลา · กำลังเปิดคำใบ้ต่อ';
+    $('pbar').style.width=Math.max(0,(S.endsAt-n)/(S.endsAt-S.st)*100)+'%';
+  }
+  if(S.phase==='over')$('onote').textContent='ทุกคนจะกลับห้องเดิมอัตโนมัติใน '+Math.max(0,Math.ceil((S.backAt-n)/1000))+' วินาที';
 },250);
+{const s=sess();if(s)conn({t:'resume',...s})}
 </script></body></html>

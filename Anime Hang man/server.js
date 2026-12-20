@@ -45,14 +45,22 @@ function toAnime(a){
 
 function titles(){const o=[];for(let p=1;p<=20;p++)for(const a of cache.get(p)||[]){const t=a.title||{},d=t.english||t.romaji;if(d)o.push(t.english&&t.romaji&&t.english!==t.romaji?[d,t.romaji]:[d])}return o}
 async function warm(){for(let p=1;p<=20;p++){try{await page(p)}catch(e){console.error('warm failed page',p)}}}
+const rid=()=>require('crypto').randomBytes(8).toString('hex');
+function toLobby(r){clearInterval(r.tick);clearTimeout(r.to);r.phase='lobby';r.cur=null;r.list=[];r.feed=[];r.winner=null;r.err='';send(r)}
+function drop(r,id){
+  r.players.delete(id);
+  if(!r.players.size){clearInterval(r.tick);clearTimeout(r.to);rooms.delete(r.code);return}
+  if(r.hostId===id)r.hostId=([...r.players.values()].find(x=>x.ws)||r.players.values().next().value).id;
+  send(r);
+}
 function send(r){
   const c=r.cur,show=r.phase==='reveal';
   const m=JSON.stringify({t:'state',code:r.code,hostId:r.hostId,s:r.s,phase:r.phase,round:r.round,total:r.list.length,
-    now:Date.now(),endsAt:r.endsAt,err:r.err,winner:r.winner,gain:r.gain,
-    players:[...r.players.values()].map(p=>({id:p.id,name:p.name,score:p.score})).sort((a,b)=>b.score-a.score),
+    now:Date.now(),endsAt:r.endsAt,dl:r.dl,st:r.t0,backAt:r.backAt,err:r.err,winner:r.winner,gain:r.gain,
+    players:[...r.players.values()].map(p=>({id:p.id,name:p.name,score:p.score,off:!p.ws})).sort((a,b)=>b.score-a.score),
     clues:r.phase==='play'||show?c.steps.slice(0,r.step+1):[],mask:c&&(r.phase==='play'||show)?mask(c.title):'',
     ans:show?{title:c.title,img:c.img}:null,feed:r.feed.slice(-30)});
-  r.players.forEach(p=>p.ws.readyState===1&&p.ws.send(m));
+  r.players.forEach(p=>p.ws&&p.ws.readyState===1&&p.ws.send(m));
 }
 async function start(r){
   r.phase='loading';r.err='';send(r);
@@ -66,10 +74,10 @@ async function start(r){
   r.players.forEach(p=>p.score=0);r.round=0;next(r);
 }
 function next(r){
-  if(r.round>=r.list.length){r.phase='over';return send(r)}
+  if(r.round>=r.list.length){r.phase='over';r.backAt=Date.now()+20000;r.to=setTimeout(()=>toLobby(r),20000);return send(r)}
   r.cur=r.list[r.round++];r.step=0;r.phase='play';r.winner=null;r.feed=[];
-  r.iv=Math.min(r.s.every,r.s.time/r.cur.steps.length)*1000; // ให้ clue เปิดครบก่อนหมดเวลา
-  r.t0=Date.now();r.endsAt=r.t0+r.s.time*1000;
+  r.iv=r.s.every*1000;r.t0=Date.now();r.dl=r.t0+r.s.time*1000;
+  r.endsAt=r.t0+Math.max(r.s.time*1000,r.cur.steps.length*r.iv); // หมดเวลาแล้วยังเปิด clue ต่อจนครบ
   r.tick=setInterval(()=>{
     const n=Date.now();if(n>=r.endsAt)return end(r,null,0);
     const st=Math.min(r.cur.steps.length-1,Math.floor((n-r.t0)/r.iv));
@@ -87,6 +95,13 @@ wss.on('connection',ws=>{
   ws.on('message',raw=>{
     let m;try{m=JSON.parse(raw)}catch{return}
     let r=ws.room;
+    if(m.t==='resume'){
+      if(r)return;
+      const rr=rooms.get(String(m.code||'')),pp=rr&&rr.players.get(String(m.id||''));
+      if(!pp||pp.tok!==m.tok)return ws.send(JSON.stringify({t:'error',gone:1,msg:'ห้องเดิมถูกปิดไปแล้ว กรุณาสร้างหรือเข้าห้องใหม่'}));
+      clearTimeout(pp.to);if(pp.ws&&pp.ws!==ws){pp.ws.room=null;pp.ws.close()}
+      pp.ws=ws;ws.room=rr;ws.pid=pp.id;ws.send(JSON.stringify({t:'you',id:pp.id,tok:pp.tok,code:rr.code}));return send(rr);
+    }
     if(m.t==='create'||m.t==='join'){
       if(r)return;
       const name=String(m.name||'').trim().slice(0,16)||'Player'+(Math.random()*100|0);
@@ -97,20 +112,21 @@ wss.on('connection',ws=>{
       }else{
         r=rooms.get(String(m.code||'').trim().toUpperCase());
         if(!r)return err('ไม่พบห้องนี้');
-        if(r.phase!=='lobby')return err('เกมในห้องนี้เริ่มไปแล้ว');
       }
-      const id=Math.random().toString(36).slice(2,9);
-      r.players.set(id,{id,name,score:0,ws});if(!r.hostId)r.hostId=id;
-      ws.room=r;ws.pid=id;ws.send(JSON.stringify({t:'you',id}));return send(r);
+      let q=[...r.players.values()].find(x=>!x.ws&&x.name===name); // ใช้ชื่อเดิมเข้าห้องซ้ำ = รับที่นั่งเดิมคืน
+      if(q){clearTimeout(q.to);q.ws=ws;q.tok=rid()}else{q={id:rid(),name,score:0,ws,tok:rid()};r.players.set(q.id,q)}
+      if(!r.hostId)r.hostId=q.id;
+      ws.room=r;ws.pid=q.id;ws.send(JSON.stringify({t:'you',id:q.id,tok:q.tok,code:r.code}));return send(r);
     }
     const p=r&&r.players.get(ws.pid);if(!p)return;
     const host=r.hostId===p.id;
-    if(m.t==='settings'&&host&&r.phase==='lobby'){
+    if(m.t==='leave'){ws.room=null;drop(r,p.id)}
+    else if(m.t==='settings'&&host&&r.phase==='lobby'){
       const c=(v,a,b,d)=>Math.min(b,Math.max(a,+v||d)),s=m.s||{};
       r.s={time:c(s.time,15,300,60),every:c(s.every,2,60,8),rounds:c(s.rounds,1,30,10),top:[100,300,500,1000].includes(+s.top)?+s.top:300};
       send(r);
     }else if(m.t==='start'&&host&&r.phase==='lobby')start(r);
-    else if(m.t==='again'&&host&&r.phase==='over'){r.phase='lobby';send(r)}
+    else if((m.t==='again'||m.t==='abort')&&host&&r.phase!=='lobby'&&r.phase!=='loading')toLobby(r);
     else if(m.t==='guess'&&r.phase==='play'){
       const text=String(m.text||'').slice(0,60),g=norm(text);if(!g)return;
       if(r.cur.names.includes(g)){
@@ -121,10 +137,8 @@ wss.on('connection',ws=>{
     }
   });
   ws.on('close',()=>{
-    const r=ws.room;if(!r)return;r.players.delete(ws.pid);
-    if(!r.players.size){clearInterval(r.tick);clearTimeout(r.to);rooms.delete(r.code);return}
-    if(r.hostId===ws.pid)r.hostId=r.players.keys().next().value;
-    send(r);
+    const r=ws.room,p=r&&r.players.get(ws.pid);if(!p||p.ws!==ws)return;
+    p.ws=null;p.to=setTimeout(()=>drop(r,p.id),120000);send(r);
   });
 });
 srv.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
