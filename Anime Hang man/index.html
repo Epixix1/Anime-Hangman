@@ -66,7 +66,7 @@ li.ok{color:var(--ok);font-weight:700}li span{color:var(--mut)}
 
 <section id="game" hidden>
   <div class="bar"><span id="rd"></span><span id="tm"></span></div><div class="pb"><i id="pbar"></i></div>
-  <div id="mask"></div>
+  <div id="mask"></div><p id="mh" style="text-align:center;margin:0"></p>
   <div class="chips" id="clues"></div>
   <div class="pic"><img id="img" alt="" hidden></div>
   <div id="res"></div>
@@ -156,7 +156,8 @@ function render(){
   if(inG){
     const rv=ph==='reveal';
     $('rd').textContent=`รอบ ${S.round}/${S.total}`;
-    $('mask').textContent=rv?S.ans.title:S.mask+' …';
+    $('mask').textContent=rv?S.ans.title:(S.mask?S.mask+' …':'…');
+    $('mh').textContent=!rv&&!S.mask?'ตัวอักษรของชื่อเรื่องจะเริ่มเปิดหลังคำใบ้ครบทุกข้อ':'';
     const cl=S.clues.filter(c=>c.k!=='letter'&&c.k!=='img'),g=cl.filter(c=>c.k==='genre').map(c=>c.v);
     $('clues').innerHTML=['year','genre','source','type','studio'].map(k=>{
       const v=k==='genre'?g.join(', '):(cl.find(c=>c.k===k)||{}).v;
@@ -179,7 +180,7 @@ setInterval(()=>{
   if(!S)return;const n=Date.now()+off;
   if(S.phase==='play'){
     const l=Math.max(0,S.dl-n);
-    $('tm').textContent=l>0?Math.ceil(l/1000)+' วินาที':'หมดเวลา · กำลังเปิดคำใบ้ต่อ';
+    $('tm').textContent=l>0?Math.ceil(l/1000)+' วินาที':'หมดเวลา · กำลังเปิดคำใบ้/ตัวอักษรต่อ';
     $('pbar').style.width=Math.max(0,(S.endsAt-n)/(S.endsAt-S.st)*100)+'%';
   }
   if(S.phase==='over')$('onote').textContent='ทุกคนจะกลับห้องเดิมอัตโนมัติใน '+Math.max(0,Math.ceil((S.backAt-n)/1000))+' วินาที';
