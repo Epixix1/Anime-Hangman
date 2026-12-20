@@ -1,7 +1,10 @@
 const http=require('http'),fs=require('fs'),path=require('path');
 const {WebSocketServer}=require('ws');
-const srv=http.createServer((q,r)=>fs.readFile(path.join(__dirname,'public','index.html'),(e,d)=>{
-  r.writeHead(e?500:200,{'Content-Type':'text/html; charset=utf-8'});r.end(d)}));
+const srv=http.createServer((q,r)=>{
+  const f=[path.join(__dirname,'index.html'),path.join(__dirname,'public','index.html')].find(fs.existsSync);
+  if(!f){console.error('index.html not found in',__dirname,fs.readdirSync(__dirname));r.writeHead(500);return r.end('index.html not found')}
+  r.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});fs.createReadStream(f).pipe(r);
+});
 const wss=new WebSocketServer({server:srv});
 const rooms=new Map(),cache=new Map();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
