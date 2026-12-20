@@ -11,29 +11,34 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const norm=s=>(s||'').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu,'');
 const mask=t=>{let f=0;return [...t].map(c=>/[\p{L}\p{N}]/u.test(c)?(f++?'_':c):c).join('')};
 
+const Q='query($p:Int){Page(page:$p,perPage:50){media(type:ANIME,sort:POPULARITY_DESC,isAdult:false){title{romaji english native}synonyms seasonYear genres source format studios(isMain:true){nodes{name}}coverImage{extraLarge large}}}}';
 async function page(p){
   if(cache.has(p))return cache.get(p);
   for(let i=0;i<4;i++){
-    await sleep(450);
-    const r=await fetch(`https://api.jikan.moe/v4/top/anime?page=${p}&limit=25`);
-    if(r.ok){const d=(await r.json()).data;cache.set(p,d);return d}
-    await sleep(1200);
+    await sleep(700);
+    const r=await fetch('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query:Q,variables:{p}})});
+    if(r.ok){const d=(await r.json()).data.Page.media;cache.set(p,d);return d}
+    console.error('AniList API',r.status,(await r.text()).slice(0,300));
+    await sleep(r.status===429?Math.min(20,+r.headers.get('retry-after')||5)*1000:1500);
   }
-  throw new Error('jikan');
+  throw new Error('AniList API failed');
 }
+const nice=s=>String(s).toLowerCase().replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
+const TYPE={TV:'TV',TV_SHORT:'TV Short',MOVIE:'Movie',SPECIAL:'Special',OVA:'OVA',ONA:'ONA',MUSIC:'Music'};
 function toAnime(a){
-  const title=a.title_english||a.title;
-  const names=[a.title,a.title_english,a.title_japanese,...(a.titles||[]).map(x=>x.title)].map(norm).filter(Boolean);
-  const year=a.year||(a.aired&&a.aired.prop&&a.aired.prop.from.year);
-  const img=a.images.jpg.large_image_url||a.images.jpg.image_url;
+  const t=a.title||{};
+  const title=t.english||t.romaji||t.native;
+  const names=[t.romaji,t.english,t.native,...(a.synonyms||[])].map(norm).filter(Boolean);
+  const img=a.coverImage&&(a.coverImage.extraLarge||a.coverImage.large);
   // เรียงจากยาก -> ง่าย
   const steps=[{k:'letter'}];
-  if(year)steps.push({k:'year',v:year});
-  (a.genres||[]).forEach(g=>steps.push({k:'genre',v:g.name}));
-  if(a.source&&a.source!=='Unknown')steps.push({k:'source',v:a.source});
-  if(a.type)steps.push({k:'type',v:a.type});
-  if(a.studios&&a.studios.length)steps.push({k:'studio',v:a.studios.map(s=>s.name).join(', ')});
-  [24,14,7,0].forEach(b=>steps.push({k:'img',v:img,b}));
+  if(a.seasonYear)steps.push({k:'year',v:a.seasonYear});
+  (a.genres||[]).forEach(g=>steps.push({k:'genre',v:g}));
+  if(a.source&&a.source!=='OTHER')steps.push({k:'source',v:nice(a.source)});
+  if(a.format)steps.push({k:'type',v:TYPE[a.format]||nice(a.format)});
+  const st=a.studios&&a.studios.nodes||[];
+  if(st.length)steps.push({k:'studio',v:st.map(x=>x.name).join(', ')});
+  if(img)[24,14,7,0].forEach(b=>steps.push({k:'img',v:img,b}));
   return {title,names,img,steps};
 }
 
@@ -51,9 +56,9 @@ async function start(r){
   try{
     const ranks=Array.from({length:r.s.top},(_,i)=>i+1).sort(()=>Math.random()-.5).slice(0,r.s.rounds);
     const list=[];
-    for(const rk of ranks){const d=await page(Math.ceil(rk/25));const a=d[(rk-1)%25];if(a)list.push(toAnime(a))}
+    for(const rk of ranks){const d=await page(Math.ceil(rk/50));const a=d[(rk-1)%50];if(a)list.push(toAnime(a))}
     r.list=list;
-  }catch(e){r.phase='lobby';r.err='โหลดข้อมูลจาก Jikan ไม่สำเร็จ ลองกดเริ่มใหม่อีกครั้ง';return rooms.has(r.code)&&send(r)}
+  }catch(e){console.error(e);r.phase='lobby';r.err='โหลดข้อมูลจาก AniList ไม่สำเร็จ ลองกดเริ่มใหม่อีกครั้ง';return rooms.has(r.code)&&send(r)}
   if(!rooms.has(r.code))return;
   r.players.forEach(p=>p.score=0);r.round=0;next(r);
 }
