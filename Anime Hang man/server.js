@@ -10,7 +10,9 @@ const wss=new WebSocketServer({server:srv});
 const rooms=new Map(),cache=new Map();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const norm=s=>(s||'').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu,'');
-const mask=t=>{let f=0;return [...t].map(c=>/[\p{L}\p{N}]/u.test(c)?(f++?'_':c):c).join('')};
+const mask=(t,k)=>{ // เปิดชื่อทีละตัวอักษรตามจำนวน clue ที่เปิดแล้ว ไม่แสดงช่องว่างที่เหลือ จึงไม่บอกความยาว
+  const al=c=>/[\p{L}\p{N}]/u.test(c),n=[...t].filter(al).length,want=Math.max(1,Math.min(k+1,n-1));
+  let c=0,o='';for(const ch of t){if(al(ch)&&c++>=want)break;o+=ch}return o.trimEnd()};
 
 const Q='query($p:Int){Page(page:$p,perPage:50){media(type:ANIME,sort:POPULARITY_DESC,isAdult:false){title{romaji english native}synonyms seasonYear genres source format studios(isMain:true){nodes{name}}coverImage{extraLarge large}}}}';
 async function page(p){
@@ -58,7 +60,7 @@ function send(r){
   const m=JSON.stringify({t:'state',code:r.code,hostId:r.hostId,s:r.s,phase:r.phase,round:r.round,total:r.list.length,
     now:Date.now(),endsAt:r.endsAt,dl:r.dl,st:r.t0,backAt:r.backAt,err:r.err,winner:r.winner,gain:r.gain,
     players:[...r.players.values()].map(p=>({id:p.id,name:p.name,score:p.score,off:!p.ws})).sort((a,b)=>b.score-a.score),
-    clues:r.phase==='play'||show?c.steps.slice(0,r.step+1):[],mask:c&&(r.phase==='play'||show)?mask(c.title):'',
+    clues:r.phase==='play'||show?c.steps.slice(0,r.step+1):[],mask:c&&(r.phase==='play'||show)?mask(c.title,r.step):'',
     ans:show?{title:c.title,img:c.img}:null,feed:r.feed.slice(-30)});
   r.players.forEach(p=>p.ws&&p.ws.readyState===1&&p.ws.send(m));
 }
@@ -74,7 +76,7 @@ async function start(r){
   r.players.forEach(p=>p.score=0);r.round=0;next(r);
 }
 function next(r){
-  if(r.round>=r.list.length){r.phase='over';r.backAt=Date.now()+20000;r.to=setTimeout(()=>toLobby(r),20000);return send(r)}
+  if(r.round>=r.list.length){r.phase='over';r.backAt=Date.now()+5000;r.to=setTimeout(()=>toLobby(r),5000);return send(r)}
   r.cur=r.list[r.round++];r.step=0;r.phase='play';r.winner=null;r.feed=[];
   r.iv=r.s.every*1000;r.t0=Date.now();r.dl=r.t0+r.s.time*1000;
   r.endsAt=r.t0+Math.max(r.s.time*1000,r.cur.steps.length*r.iv); // หมดเวลาแล้วยังเปิด clue ต่อจนครบ

@@ -156,7 +156,7 @@ function render(){
   if(inG){
     const rv=ph==='reveal';
     $('rd').textContent=`รอบ ${S.round}/${S.total}`;
-    $('mask').textContent=rv?S.ans.title:S.mask;
+    $('mask').textContent=rv?S.ans.title:S.mask+' …';
     const cl=S.clues.filter(c=>c.k!=='letter'&&c.k!=='img'),g=cl.filter(c=>c.k==='genre').map(c=>c.v);
     $('clues').innerHTML=['year','genre','source','type','studio'].map(k=>{
       const v=k==='genre'?g.join(', '):(cl.find(c=>c.k===k)||{}).v;
